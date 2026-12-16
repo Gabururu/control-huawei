@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Control Huawei HN8145X6</title>
+<style>
+  :root { --bg: #0f172a; --card: #1e293b; --accent: #38bdf8; --danger: #ef4444; --ok: #22c55e; --text: #f8fafc; }
+  body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 16px; }
+  h1 { font-size: 1.25rem; margin: 0 0 14px; display: flex; justify-content: space-between; align-items: center; }
+  .badge { background: #0284c7; font-size: 0.75rem; padding: 4px 8px; border-radius: 99px; }
+  .card { background: var(--card); border-radius: 14px; padding: 16px; margin-bottom: 16px; }
+  .card h2 { font-size: 1rem; margin: 0 0 12px; color: var(--accent); }
+  .device { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid #334155; }
+  .device:last-child { border-bottom: none; }
+  .dev-info small { display: block; color: #94a3b8; font-size: 0.8rem; }
+  button { border: none; border-radius: 8px; padding: 8px 12px; font-weight: 600; font-size: 0.85rem; }
+  .btn-primary { background: var(--accent); color: #0f172a; width: 100%; padding: 12px; margin-top: 8px; }
+  .btn-danger { background: var(--danger); color: white; }
+  .btn-refresh { background: #334155; color: var(--text); }
+  input, select { width: 100%; box-sizing: border-box; padding: 10px; margin: 6px 0 12px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: white; }
+  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); padding: 10px 18px; border-radius: 99px; font-weight: bold; display: none; z-index: 99; }
+</style>
+</head>
+<body>
+  <h1>Huawei HN8145X6 <span class="badge">Airtek</span></h1>
+
+  <div class="card">
+    <h2>Conexión ONT</h2>
+    <input type="text" id="ip" value="192.168.100.1" placeholder="IP del router">
+    <input type="text" id="user" value="root" placeholder="Usuario (ej. root o user)">
+    <input type="password" id="pass" value="adminHW" placeholder="Contraseña">
+    <button class="btn-primary" onclick="loadDevices()">Conectar y Escanear</button>
+  </div>
+
+  <div class="card">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+      <h2 style="margin:0;">Conectados (<span id="count">0</span>)</h2>
+      <button class="btn-refresh" onclick="loadDevices()">Actualizar</button>
+    </div>
+    <div id="device-list">Presiona "Conectar y Escanear".</div>
+  </div>
+
+  <div class="card">
+    <h2>Cambiar Nombre y Clave Wi-Fi</h2>
+    <select id="band">
+      <option value="1">Wi-Fi 2.4 GHz (SSID 1)</option>
+      <option value="5">Wi-Fi 5 GHz (SSID 5)</option>
+    </select>
+    <input type="text" id="ssid" placeholder="Nuevo Nombre Wi-Fi (SSID)">
+    <input type="text" id="psk" placeholder="Nueva Clave (mín. 8 caracteres)">
+    <button class="btn-primary" onclick="updateWifi()">Guardar Cambios Wi-Fi</button>
+  </div>
+
+  <div id="toast"></div>
+
+<script>
+const base = () => `http://${document.getElementById('ip').value.trim()}`;
+
+function showToast(msg, error=false) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.style.background = error ? '#ef4444' : '#22c55e';
+  t.style.color = error ? '#fff' : '#052e16';
+  t.style.display = 'block';
+  setTimeout(() => t.style.display = 'none', 3200);
+}
+
+async function getToken() {
+  const r = await fetch(`${base()}/asp/GetRandCount.asp`, { method: 'POST', credentials: 'include' });
+  return (await r.text()).trim().replace(/\ufeff/g, '');
+}
+
+async function login() {
+  const token = await getToken();
+  const user = document.getElementById('user').value.trim();
+  const pass = btoa(document.getElementById('pass').value);
+  const body = new URLSearchParams({ UserName: user, PassWord: pass, Language: 'english', 'x.X_HW_Token': token });
+  const r = await fetch(`${base()}/login.cgi`, { method: 'POST', body, credentials: 'include' });
+  return r.ok;
+}
+
+async function loadDevices() {
+  const list = document.getElementById('device-list');
+  list.innerHTML = 'Conectando...';
+  try {
+    await login();
+    const r = await fetch(`${base()}/html/bbsp/common/GetLanUserDevInfo.asp`, { credentials: 'include' });
+    const raw = await r.text();
+    const regex = /new USERDevice\("([^"]*)","([^"]*)","([^"]*)","([^"]*)","([^"]*)","([^"]*)"/g;
+    let m, devices = [];
+    while ((m = regex.exec(raw)) !== null) {
+      if (m[5].toUpperCase() === 'ONLINE' || m[2] !== '') {
+        devices.push({ ip: m[2], mac: m[3].toUpperCase(), port: m[4], name: m[6] && m[6] !== '--' ? m[6] : 'Sin nombre' });
+      }
+    }
+    document.getElementById('count').textContent = devices.length;
+    list.innerHTML = devices.length ? devices.map(d => `
+      <div class="device">
+        <div class="dev-info">
+          <strong>${d.name}</strong>
+          <small>${d.ip} • ${d.mac}</small>
+        </div>
+        <button class="btn-danger" onclick="blockMac('${d.mac}')">Bloquear</button>
+      </div>
+    `).join('') : 'No se encontraron dispositivos.';
+  } catch (e) {
+    list.innerHTML = '<span style="color:#ef4444;">Error de conexión. Verifica que estés en el Wi-Fi de la ONT y revisa IP/clave.</span>';
+  }
+}
+
+async function blockMac(mac) {
+  if (!confirm(`¿Bloquear permanentemente la MAC ${mac}?`)) return;
+  try {
+    await login();
+    const t1 = await getToken();
+    await fetch(`${base()}/html/bbsp/wlanmacfilter/set.cgi?x=InternetGatewayDevice.X_HW_Security&RequestFile=html/bbsp/wlanmacfilter/wlanmacfilter.asp`, {
+      method: 'POST', credentials: 'include',
+      body: new URLSearchParams({ 'x.WlanMacFilterRight': '1', 'x.WlanMacFilterPolicy': '0', 'x.X_HW_Token': t1 })
+    });
+    const t2 = await getToken();
+    await fetch(`${base()}/html/bbsp/wlanmacfilter/add.cgi?x=InternetGatewayDevice.X_HW_Security.WLANMacFilter&RequestFile=html/bbsp/wlanmacfilter/wlanmacfilter.asp`, {
+      method: 'POST', credentials: 'include',
+      body: new URLSearchParams({ 'x.SSIDName': 'ath0', 'x.SourceMACAddress': mac, 'x.X_HW_Token': t2 })
+    });
+    showToast(`MAC ${mac} bloqueada`);
+    loadDevices();
+  } catch (e) { showToast('Error al bloquear MAC', true); }
+}
+
+async function updateWifi() {
+  const band = document.getElementById('band').value;
+  const ssid = document.getElementById('ssid').value.trim();
+  const psk = document.getElementById('psk').value.trim();
+  if (!ssid || psk.length < 8) return showToast('Nombre válido y clave de mín. 8 caracteres', true);
+  try {
+    await login();
+    const token = await getToken();
+    const idx = band === '1' ? '1' : '5';
+    await fetch(`${base()}/html/amp/wlanbasic/set.cgi?x=InternetGatewayDevice.LANDevice.1.WLANConfiguration.${idx}&y=InternetGatewayDevice.LANDevice.1.WLANConfiguration.${idx}.PreSharedKey.1&RequestFile=html/amp/wlanbasic/WlanBasic.asp`, {
+      method: 'POST', credentials: 'include',
+      body: new URLSearchParams({ 'x.SSID': ssid, 'y.PreSharedKey': psk, 'x.X_HW_Token': token })
+    });
+    showToast('Wi-Fi actualizado. Reconéctate con la nueva clave.');
+  } catch (e) { showToast('Error cambiando Wi-Fi', true); }
+}
+</script>
+</body>
+</html>
